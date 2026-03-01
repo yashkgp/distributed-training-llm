@@ -1,0 +1,66 @@
+# Development configuration for 4 GPUs
+# Suitable for local development and testing
+
+parallel:
+  data_parallel_size: 2
+  tensor_parallel_size: 2
+  pipeline_parallel_size: 1
+  sequence_parallel: false
+  expert_parallel_size: 1
+  num_experts: 8
+  top_k_experts: 2
+  num_micro_batches: 4
+  pipeline_schedule: "1f1b"
+
+model:
+  hidden_size: 512
+  num_layers: 12
+  num_attention_heads: 8
+  vocab_size: 32000
+  max_seq_length: 512
+  ffn_hidden_size: 2048
+  dropout: 0.1
+  attention_dropout: 0.1
+  use_moe: false
+  moe_layer_frequency: 2
+  use_rotary_embeddings: true
+  layer_norm_epsilon: 1e-5
+  use_bias: true
+
+training:
+  global_batch_size: 16
+  micro_batch_size: 4
+  learning_rate: 3e-4
+  min_learning_rate: 1e-5
+  weight_decay: 0.1
+  max_steps: 1000
+  warmup_steps: 100
+  gradient_clipping: 1.0
+  bf16: true
+  fp16: false
+  activation_checkpointing: false
+  checkpoint_every_n_steps: 500
+  eval_every_n_steps: 250
+  log_every_n_steps: 10
+  seed: 42
+  moe_aux_loss_coef: 0.01
+  optimizer: "adamw"
+  lr_scheduler: "cosine"
+
+profiling:
+  enabled: true
+  gpu_metrics_enabled: true
+  gpu_sample_interval_ms: 100.0
+  communication_enabled: true
+  pipeline_enabled: true
+  training_enabled: true
+  use_cuda_events: true
+  export_on_completion: true
+  export_format: "json"
+  export_path: "profiling"
+  profile_memory_timeline: false
+  profile_communication_breakdown: true
+  trace_enabled: false
+
+run_name: "dev_4gpu_run"
+output_dir: "./outputs/dev_4gpu"
