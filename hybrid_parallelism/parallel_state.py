@@ -39,6 +39,10 @@ from typing import Optional, List
 import torch
 import torch.distributed as dist
 
+from .logging_utils import get_logger
+
+log = get_logger(__name__)
+
 
 class ParallelState:
     """
@@ -170,12 +174,15 @@ class ParallelState:
 
         cls._initialized = True
 
-        # Log initialization (rank 0 only)
-        if cls._global_rank == 0:
-            print(f"ParallelState initialized:")
-            print(f"  World size: {cls._world_size}")
-            print(f"  TP={tensor_parallel_size}, PP={pipeline_parallel_size}, "
-                  f"DP={data_parallel_size}, EP={expert_parallel_size}")
+        # Log initialization (rank-0 filter is applied inside the logger).
+        log.info(
+            "ParallelState initialized: world=%d TP=%d PP=%d DP=%d EP=%d",
+            cls._world_size,
+            tensor_parallel_size,
+            pipeline_parallel_size,
+            data_parallel_size,
+            expert_parallel_size,
+        )
 
     @classmethod
     def _create_tensor_parallel_groups(cls):
@@ -486,22 +493,23 @@ class ParallelState:
 
     @classmethod
     def print_parallel_info(cls):
-        """Print parallel configuration info for debugging."""
+        """Log parallel configuration info for debugging (every rank)."""
         if not cls._initialized:
-            print("ParallelState not initialized")
+            log.warning("ParallelState not initialized")
             return
 
         info = [
-            f"Global Rank: {cls._global_rank} / {cls._world_size}",
-            f"Local Rank: {cls._local_rank}",
-            f"TP Rank: {cls._tensor_parallel_rank} / {cls._tensor_parallel_size}",
-            f"PP Rank: {cls._pipeline_parallel_rank} / {cls._pipeline_parallel_size}",
-            f"DP Rank: {cls._data_parallel_rank} / {cls._data_parallel_size}",
-            f"EP Rank: {cls._expert_parallel_rank} / {cls._expert_parallel_size}",
-            f"Pipeline Prev: {cls._pipeline_prev_rank}, Next: {cls._pipeline_next_rank}",
+            f"Global {cls._global_rank}/{cls._world_size}",
+            f"Local {cls._local_rank}",
+            f"TP {cls._tensor_parallel_rank}/{cls._tensor_parallel_size}",
+            f"PP {cls._pipeline_parallel_rank}/{cls._pipeline_parallel_size}",
+            f"DP {cls._data_parallel_rank}/{cls._data_parallel_size}",
+            f"EP {cls._expert_parallel_rank}/{cls._expert_parallel_size}",
+            f"pp_prev={cls._pipeline_prev_rank} pp_next={cls._pipeline_next_rank}",
         ]
 
-        print(f"[Rank {cls._global_rank}] " + " | ".join(info))
+        # Bypass rank-0 filter so every rank reports itself during debugging.
+        log.warning(" | ".join(info))
 
     @classmethod
     def barrier(cls, group: Optional[str] = None):

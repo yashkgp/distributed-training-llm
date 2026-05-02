@@ -281,12 +281,15 @@ create_security_group() {
         --output text)
 
     # Add rules
-    # SSH
+    # SSH — restrict to the caller's public IP by default. Override with SSH_CIDR
+    # (e.g. your VPN CIDR) if needed. NEVER widen this to 0.0.0.0/0 in production:
+    # exposing port 22 to the internet invites continuous brute-force traffic.
+    SSH_CIDR="${SSH_CIDR:-$(curl -fsS https://checkip.amazonaws.com)/32}"
     aws ec2 authorize-security-group-ingress \
         --group-id $SG_ID \
         --protocol tcp \
         --port 22 \
-        --cidr 0.0.0.0/0
+        --cidr "$SSH_CIDR"
 
     # PyTorch distributed
     aws ec2 authorize-security-group-ingress \

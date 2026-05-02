@@ -1,0 +1,58 @@
+name: Bug report
+description: Something is broken or produces wrong results.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to file a bug. The more reproducible it is, the faster it gets fixed.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the bug and what you expected instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction
+      description: |
+        Minimal command(s) or script to reproduce. Include your launch command
+        (e.g. `torchrun --nproc_per_node=4 ...`) and config file path.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs / traceback
+      render: shell
+
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      description: "GPU type and count, e.g. '4 x A100-40GB' or 'CPU only'"
+    validations:
+      required: true
+
+  - type: input
+    id: torch
+    attributes:
+      label: PyTorch + CUDA version
+      description: Output of `python -c "import torch; print(torch.__version__, torch.version.cuda)"`
+    validations:
+      required: true
+
+  - type: input
+    id: commit
+    attributes:
+      label: Git commit / tag
+      description: "`git rev-parse HEAD` or the release tag you're on"
+    validations:
+      required: true

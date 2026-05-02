@@ -160,7 +160,7 @@ def generate_torchrun_command(
 
 
 def generate_setup_script(
-    repo_url: str = "https://github.com/your-repo/hybrid_parallelism.git",
+    repo_url: str = "https://github.com/yashkgp/distributed-training-llm.git",
     branch: str = "main",
 ) -> str:
     """

@@ -1,6 +1,13 @@
 # Hybrid Parallelism Training Pipeline for LLMs
 
-A comprehensive educational implementation of distributed training strategies for Large Language Models, demonstrating all major parallelism techniques used in modern LLM training.
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![CI](https://github.com/yashkgp/distributed-training-llm/actions/workflows/ci.yml/badge.svg)](https://github.com/yashkgp/distributed-training-llm/actions/workflows/ci.yml)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
+An educational-quality implementation of five-way hybrid parallelism (DP / TP / PP / SP / EP) for Large Language Model training, built from scratch on top of PyTorch and `torch.distributed`. Runs on 4-8 local GPUs or multi-node AWS.
+
+> **Blog post**: [*Building hybrid parallelism from scratch*](blog/hybrid-parallelism.md) — a walk-through of the trickiest parts (Column→Row tensor-parallel, 1F1B pipeline bubbles, sequence-parallel LayerNorm).
 
 ## Overview
 
@@ -284,6 +291,23 @@ GPipe:  bubble = (pp_size - 1) / num_micro_batches
 - [GShard: Scaling Giant Models with Conditional Computation and Automatic Sharding](https://arxiv.org/abs/2006.16668)
 - [Switch Transformers: Scaling to Trillion Parameter Models](https://arxiv.org/abs/2101.03961)
 
+## Citation
+
+If you use this code in your research or coursework, please cite:
+
+```bibtex
+@misc{jain2026hybridparallelism,
+  author       = {Yash Jain},
+  title        = {Hybrid Parallelism Training Pipeline for LLMs},
+  year         = {2026},
+  howpublished = {\url{https://github.com/yashkgp/distributed-training-llm}},
+}
+```
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and guidelines, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community expectations.
+
 ## License
 
-MIT License - Educational/Portfolio Project
+Licensed under the [Apache License, Version 2.0](LICENSE). You may not use this project except in compliance with that license.

@@ -1,0 +1,106 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hybrid-parallelism"
+version = "0.1.0"
+description = "Educational implementation of 5-way hybrid parallelism (DP/TP/PP/SP/EP) for LLM training."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "Yash Jain", email = "yash@metica.com" },
+]
+keywords = [
+    "distributed-training",
+    "llm",
+    "pytorch",
+    "tensor-parallelism",
+    "pipeline-parallelism",
+    "megatron",
+    "moe",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "torch>=2.0.0",
+    "numpy>=1.21.0",
+    "pyyaml>=6.0",
+    "typing-extensions>=4.0.0",
+]
+
+[project.optional-dependencies]
+aws = ["boto3>=1.26.0"]
+logging = ["wandb>=0.15.0", "tensorboard>=2.12.0"]
+profiling = ["pynvml>=11.5.0"]
+viz = ["matplotlib>=3.7.0"]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-xdist>=3.0.0",
+    "ruff>=0.4.0",
+    "mypy>=1.8.0",
+    "pre-commit>=3.5.0",
+]
+all = [
+    "hybrid-parallelism[aws,logging,profiling,viz,dev]",
+]
+
+[project.urls]
+Homepage = "https://github.com/yashkgp/distributed-training-llm"
+Repository = "https://github.com/yashkgp/distributed-training-llm"
+Issues = "https://github.com/yashkgp/distributed-training-llm/issues"
+
+[project.scripts]
+hp-train = "hybrid_parallelism.train:main"
+hp-benchmark = "scripts.benchmark:main"
+hp-auto-configure = "scripts.auto_configure:main"
+
+[tool.setuptools.packages.find]
+include = ["hybrid_parallelism*"]
+exclude = ["tests*", "docs*", "docker*", "scripts*", "configs*", "blog*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+extend-exclude = ["build", "dist", "*.egg-info"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = [
+    "E501",  # long lines — many tensor-shape comments blow past 100 chars
+    "B008",  # allow default factory calls in dataclass fields
+    "RUF012",  # mutable class attributes without typing.ClassVar
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["B", "SIM"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+ignore_missing_imports = true
+disallow_untyped_defs = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-ra --strict-markers"
+markers = [
+    "gpu: tests that require a CUDA device",
+    "multigpu: tests that require more than one GPU",
+    "slow: slow tests (skipped by default in CI)",
+]

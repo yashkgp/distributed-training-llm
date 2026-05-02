@@ -1,0 +1,101 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+pip-wheel-metadata/
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env/
+ENV/
+
+# Testing / coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.ruff_cache/
+
+# Secrets / credentials — NEVER commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pkcs8
+*.p12
+*.pfx
+credentials
+credentials.json
+credentials.yaml
+secrets.json
+secrets.yaml
+.aws/
+.ssh/
+*.id_rsa
+id_rsa*
+*_rsa
+
+# Training artifacts
+outputs/
+checkpoints/
+runs/
+logs/
+*.log
+wandb/
+mlruns/
+lightning_logs/
+tb_logs/
+
+# Model / data
+*.pt
+*.pth
+*.ckpt
+*.bin
+*.safetensors
+*.onnx
+data/raw/
+data/processed/
+
+# Profiling
+*.prof
+*.nvvp
+*.qdrep
+*.sqlite
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.claude/
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# Node (for docs tooling, if added)
+node_modules/
+
+# Misc
+*.bak
+*.tmp
+.DS_Store?

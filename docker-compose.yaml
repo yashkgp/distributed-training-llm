@@ -1,0 +1,79 @@
+version: "3.8"
+
+x-common: &common
+  build: .
+  image: hybrid-parallelism:latest
+  volumes:
+    - ./configs:/workspace/configs:ro
+    - ./outputs:/workspace/outputs
+    - ./checkpoints:/workspace/checkpoints
+    - ./logs:/workspace/logs
+    - ./profiling:/workspace/profiling
+  ipc: host  # Required for NCCL shared memory
+  ulimits:
+    memlock: -1
+    stack: 67108864
+  environment:
+    - NCCL_DEBUG=WARN
+    - NCCL_SHM_DISABLE=0
+
+services:
+  # Single-GPU development and testing
+  dev:
+    <<: *common
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    command: ["train", "--config", "configs/dev_4gpu.yaml", "--dp", "1", "--tp", "1", "--pp", "1"]
+
+  # Run tests
+  test:
+    <<: *common
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    command: ["test"]
+
+  # 4-GPU training
+  train-4gpu:
+    <<: *common
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 4
+              capabilities: [gpu]
+    command: ["train", "--config", "configs/dev_4gpu.yaml"]
+
+  # 8-GPU training with full hybrid parallelism
+  train-8gpu:
+    <<: *common
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 8
+              capabilities: [gpu]
+    command: ["train", "--config", "configs/hybrid_8gpu.yaml"]
+
+  # Benchmarking
+  benchmark:
+    <<: *common
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 8
+              capabilities: [gpu]
+    command: ["benchmark", "--ablation-study"]
