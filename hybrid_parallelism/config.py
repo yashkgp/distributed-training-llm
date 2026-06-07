@@ -210,6 +210,14 @@ class TrainingConfig:
         moe_aux_loss_coef: Coefficient for MoE load balancing auxiliary loss.
         optimizer: Optimizer type ('adamw' or 'sgd').
         lr_scheduler: Learning rate scheduler type.
+        grad_reduce_strategy: How to all-reduce gradients across the data
+            parallel group. 'naive' = one collective per parameter (baseline);
+            'bucketed' = coalesce gradients into a few large collectives;
+            'overlapped' = launch each bucket asynchronously during the backward
+            pass so communication overlaps compute. See
+            ``hybrid_parallelism/communication/grad_overlap.py``.
+        grad_bucket_size_mb: Bucket cap (MiB) for the bucketed/overlapped
+            strategies. Smaller -> more, earlier-launching collectives.
     """
     global_batch_size: int = 64
     micro_batch_size: int = 4
@@ -229,6 +237,8 @@ class TrainingConfig:
     moe_aux_loss_coef: float = 0.01
     optimizer: Literal["adamw", "sgd"] = "adamw"
     lr_scheduler: Literal["cosine", "linear", "constant"] = "cosine"
+    grad_reduce_strategy: Literal["naive", "bucketed", "overlapped"] = "naive"
+    grad_bucket_size_mb: float = 25
 
     def __post_init__(self):
         """Validate configuration after initialization."""
@@ -245,6 +255,18 @@ class TrainingConfig:
             raise ValueError(
                 f"global_batch_size ({self.global_batch_size}) must be >= "
                 f"micro_batch_size ({self.micro_batch_size})"
+            )
+
+        # Gradient reduction strategy
+        valid_strategies = ("naive", "bucketed", "overlapped")
+        if self.grad_reduce_strategy not in valid_strategies:
+            raise ValueError(
+                f"grad_reduce_strategy ({self.grad_reduce_strategy!r}) must be "
+                f"one of {valid_strategies}"
+            )
+        if self.grad_bucket_size_mb <= 0:
+            raise ValueError(
+                f"grad_bucket_size_mb ({self.grad_bucket_size_mb}) must be > 0"
             )
 
 
@@ -344,6 +366,22 @@ class HybridParallelConfig:
             raise ValueError(
                 f"batch_per_dp ({batch_per_dp}) must be divisible by "
                 f"micro_batch_size ({self.training.micro_batch_size})"
+            )
+
+        # Bucketed/overlapped gradient reduction is only wired up for the
+        # non-pipeline path; under PP the trainer falls back to per-parameter
+        # all-reduce (see hybrid_parallelism/communication/grad_overlap.py).
+        if (
+            self.training.grad_reduce_strategy in ("bucketed", "overlapped")
+            and self.parallel.pipeline_parallel_size > 1
+        ):
+            import warnings
+
+            warnings.warn(
+                f"grad_reduce_strategy={self.training.grad_reduce_strategy!r} is not "
+                "supported with pipeline_parallel_size > 1; the trainer will fall "
+                "back to per-parameter all-reduce.",
+                RuntimeWarning,
             )
 
     @property

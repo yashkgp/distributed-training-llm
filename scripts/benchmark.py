@@ -44,6 +44,7 @@ from hybrid_parallelism.config import HybridParallelConfig, ParallelConfig, Mode
 from hybrid_parallelism.parallel_state import ParallelState
 from hybrid_parallelism.model import create_model
 from hybrid_parallelism.trainer import create_optimizer
+from hybrid_parallelism.communication import make_grad_reducer
 
 
 @dataclass
@@ -70,11 +71,16 @@ class BenchmarkResult:
     # Scaling metrics
     scaling_efficiency: float = 1.0
 
+    # Communication metrics
+    grad_reduce_strategy: str = "naive"
+    gradient_sync_ms: float = 0.0  # mean per-step time spent finalizing DP grad sync
+
     def __str__(self) -> str:
         return (
             f"{self.config_name}: "
             f"{self.tokens_per_second:.0f} tok/s, "
             f"{self.step_time_ms:.1f} ms/step, "
+            f"grad_sync={self.gradient_sync_ms:.1f}ms, "
             f"mem={self.memory_allocated_gb:.2f}GB, "
             f"efficiency={self.scaling_efficiency:.2%}"
         )
@@ -128,35 +134,57 @@ def run_benchmark(
     else:
         autocast_dtype = torch.float32
 
+    # Data-parallel gradient reducer (the thing we're benchmarking). The raw
+    # loop below otherwise never synchronizes gradients across DP ranks, so we
+    # drive the reducer explicitly to make the DP all-reduce cost visible.
+    dp_size = config.parallel.data_parallel_size
+    grad_reducer = None
+    if dp_size > 1 and config.parallel.pipeline_parallel_size == 1:
+        grad_reducer = make_grad_reducer(
+            strategy=config.training.grad_reduce_strategy,
+            model=model,
+            dp_group=ParallelState.get_data_parallel_group(),
+            dp_size=dp_size,
+            bucket_size_mb=config.training.grad_bucket_size_mb,
+        )
+
+    def _step():
+        """One optimizer step; returns time (s) spent finalizing grad sync."""
+        optimizer.zero_grad()
+        if grad_reducer is not None:
+            grad_reducer.start_step()
+            grad_reducer.set_require_sync(True)  # single "micro-batch" per step here
+        with torch.cuda.amp.autocast(dtype=autocast_dtype):
+            output, loss, aux_loss = model(input_ids=dummy_input, labels=dummy_labels)
+            if loss is not None:
+                loss.backward()
+        sync_s = 0.0
+        if grad_reducer is not None:
+            # For 'overlapped', the all-reduces were launched during backward;
+            # this just waits + scatters, so its measured cost is small. For
+            # 'naive'/'bucketed' the whole reduction happens here.
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            grad_reducer.reduce_gradients()
+            torch.cuda.synchronize()
+            sync_s = time.perf_counter() - t0
+        optimizer.step()
+        return sync_s
+
     # Warmup
     model.train()
     for _ in range(warmup_steps):
-        optimizer.zero_grad()
-        with torch.cuda.amp.autocast(dtype=autocast_dtype):
-            output, loss, aux_loss = model(
-                input_ids=dummy_input,
-                labels=dummy_labels,
-            )
-            if loss is not None:
-                loss.backward()
-        optimizer.step()
+        _step()
 
     torch.cuda.synchronize()
     torch.cuda.reset_peak_memory_stats()
 
     # Benchmark
+    grad_sync_total = 0.0
     start_time = time.perf_counter()
 
     for _ in range(num_steps):
-        optimizer.zero_grad()
-        with torch.cuda.amp.autocast(dtype=autocast_dtype):
-            output, loss, aux_loss = model(
-                input_ids=dummy_input,
-                labels=dummy_labels,
-            )
-            if loss is not None:
-                loss.backward()
-        optimizer.step()
+        grad_sync_total += _step()
 
     torch.cuda.synchronize()
     end_time = time.perf_counter()
@@ -190,6 +218,8 @@ def run_benchmark(
         memory_allocated_gb=memory_allocated,
         memory_reserved_gb=memory_reserved,
         peak_memory_gb=peak_memory,
+        grad_reduce_strategy=config.training.grad_reduce_strategy,
+        gradient_sync_ms=(grad_sync_total / num_steps) * 1000,
     )
 
     if rank == 0:
@@ -372,6 +402,78 @@ def run_ablation_study(
     return results
 
 
+def run_grad_reduce_ablation(
+    parallel_config: ParallelConfig,
+    base_batch_size: int = 4,
+    seq_len: int = 1024,
+    hidden_size: int = 512,
+    num_layers: int = 12,
+    num_steps: int = 30,
+) -> Dict[str, BenchmarkResult]:
+    """Compare naive vs bucketed vs overlapped DP gradient reduction.
+
+    Runs the *same* parallel config three times, varying only
+    ``grad_reduce_strategy``, so the difference in ``gradient_sync_ms`` and
+    ``step_time_ms`` is attributable to the communication protocol alone.
+
+    Requires DP>1, PP=1 (the path where the reducer is active).
+    """
+    rank = ParallelState.get_global_rank()
+    results: Dict[str, BenchmarkResult] = {}
+
+    if parallel_config.data_parallel_size <= 1 or parallel_config.pipeline_parallel_size > 1:
+        if rank == 0:
+            print("grad-reduce ablation needs data_parallel_size>1 and "
+                  "pipeline_parallel_size==1; nothing to compare.")
+        return results
+
+    if rank == 0:
+        print(f"\nGradient-reduction ablation (DP={parallel_config.data_parallel_size}, "
+              f"TP={parallel_config.tensor_parallel_size})")
+        print("=" * 60)
+
+    for strategy in ("naive", "bucketed", "overlapped"):
+        model_config = ModelConfig(
+            hidden_size=hidden_size,
+            num_layers=num_layers,
+            num_attention_heads=hidden_size // 64,
+            vocab_size=32000,
+            max_seq_length=seq_len,
+            ffn_hidden_size=hidden_size * 4,
+        )
+        training_config = TrainingConfig(
+            global_batch_size=base_batch_size * parallel_config.data_parallel_size,
+            micro_batch_size=base_batch_size,
+            bf16=True,
+            grad_reduce_strategy=strategy,
+        )
+        config = HybridParallelConfig(
+            parallel=parallel_config,
+            model=model_config,
+            training=training_config,
+        )
+        if rank == 0:
+            print(f"\n{strategy}:")
+        try:
+            results[strategy] = run_benchmark(config, num_steps, config_name=strategy)
+        except Exception as e:  # pragma: no cover - GPU-only path
+            if rank == 0:
+                print(f"  Error: {e}")
+
+    if rank == 0 and results:
+        print("\n" + "=" * 60)
+        print("Gradient-Reduction Ablation Summary")
+        print("=" * 60)
+        print(f"\n{'Strategy':<12} {'Tok/s':>10} {'Step(ms)':>10} {'GradSync(ms)':>14}")
+        print("-" * 60)
+        for name, result in results.items():
+            print(f"{name:<12} {result.tokens_per_second:>10.0f} "
+                  f"{result.step_time_ms:>10.1f} {result.gradient_sync_ms:>14.2f}")
+        print("\nExpect grad-sync time to fall: naive >= bucketed >= overlapped.")
+
+    return results
+
+
 def print_memory_breakdown(model, config):
     """Print detailed memory breakdown."""
     rank = ParallelState.get_global_rank()
@@ -424,6 +526,11 @@ def main():
     parser.add_argument("--num-steps", type=int, default=50)
     parser.add_argument("--warmup-steps", type=int, default=10)
     parser.add_argument("--ablation-study", action="store_true")
+    parser.add_argument("--grad-reduce-ablation", action="store_true",
+                        help="compare naive/bucketed/overlapped DP gradient reduction")
+    parser.add_argument("--grad-reduce-strategy", default="naive",
+                        choices=("naive", "bucketed", "overlapped"),
+                        help="strategy for single-run benchmark")
     parser.add_argument("--estimate-only", action="store_true")
 
     args = parser.parse_args()
@@ -465,6 +572,21 @@ def main():
             num_layers=args.num_layers,
             num_steps=args.num_steps,
         )
+    elif args.grad_reduce_ablation:
+        parallel_config = ParallelConfig(
+            data_parallel_size=args.dp,
+            tensor_parallel_size=args.tp,
+            pipeline_parallel_size=args.pp,
+            sequence_parallel=args.sp,
+        )
+        run_grad_reduce_ablation(
+            parallel_config=parallel_config,
+            base_batch_size=args.batch_size,
+            seq_len=args.seq_len,
+            hidden_size=args.hidden_size,
+            num_layers=args.num_layers,
+            num_steps=args.num_steps,
+        )
     else:
         # Single configuration benchmark
         parallel_config = ParallelConfig(
@@ -487,6 +609,7 @@ def main():
             global_batch_size=args.batch_size * args.dp,
             micro_batch_size=args.batch_size,
             bf16=True,
+            grad_reduce_strategy=args.grad_reduce_strategy,
         )
 
         config = HybridParallelConfig(

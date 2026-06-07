@@ -1,5 +1,5 @@
 # Core dependencies
-torch>=2.0.0
+torch>=2.1.0  # 2.1+ for Tensor.register_post_accumulate_grad_hook (overlapped grad reduce)
 numpy>=1.21.0
 pyyaml>=6.0
 

@@ -46,6 +46,10 @@ training:
   moe_aux_loss_coef: 0.01
   optimizer: "adamw"
   lr_scheduler: "cosine"
+  # Data-parallel gradient sync: "naive" | "bucketed" | "overlapped".
+  # DP=2, PP=1 here makes this config the ideal place to try the overlap path.
+  grad_reduce_strategy: "overlapped"
+  grad_bucket_size_mb: 25
 
 profiling:
   enabled: true

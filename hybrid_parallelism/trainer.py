@@ -40,6 +40,7 @@ from .data import split_batch_for_pipeline
 from .profiling import ProfilerManager
 from .profiling.manager import ProfilerConfig
 from .profiling.communication import CommOperation, CommContext
+from .communication import make_grad_reducer
 
 
 class HybridParallelTrainer:
@@ -105,6 +106,21 @@ class HybridParallelTrainer:
                 num_micro_batches=self.num_micro_batches,
                 stage=self.pipeline_stage,
                 loss_fn=self._compute_loss if model.is_last_stage else None,
+            )
+
+        # Data-parallel gradient reducer (naive / bucketed / overlapped).
+        # Only built when there is actually DP work to do and we are on the
+        # non-pipeline path; otherwise the legacy per-parameter all-reduce in
+        # _allreduce_gradients() is used unchanged. See
+        # hybrid_parallelism/communication/grad_overlap.py for the lesson.
+        self.grad_reducer = None
+        if self.dp_size > 1 and self.pp_size == 1:
+            self.grad_reducer = make_grad_reducer(
+                strategy=config.training.grad_reduce_strategy,
+                model=self.model,
+                dp_group=ParallelState.get_data_parallel_group(),
+                dp_size=self.dp_size,
+                bucket_size_mb=config.training.grad_bucket_size_mb,
             )
 
         # Training state
@@ -275,9 +291,21 @@ class HybridParallelTrainer:
         total_loss = torch.tensor(0.0, device=torch.cuda.current_device())
         total_aux_loss = torch.tensor(0.0, device=torch.cuda.current_device())
 
+        # Reset the gradient reducer's per-step state before this step's backward
+        # passes begin (no-op for the synchronous strategies).
+        if self.grad_reducer is not None:
+            self.grad_reducer.start_step()
+
+        num_micro_batches = len(micro_batches)
         for micro_batch_id, micro_batch in enumerate(micro_batches):
             input_ids = micro_batch["input_ids"]
             labels = micro_batch["labels"]
+
+            # Only sync gradients on the final micro-batch: earlier micro-batches
+            # just accumulate into .grad (the equivalent of DDP's no_sync()). The
+            # overlapped reducer uses this to avoid reducing partial gradients.
+            if self.grad_reducer is not None:
+                self.grad_reducer.set_require_sync(micro_batch_id == num_micro_batches - 1)
 
             # Forward with mixed precision (with profiling)
             with self.profiler.track_forward(micro_batch_id=micro_batch_id):
@@ -352,10 +380,21 @@ class HybridParallelTrainer:
 
         Only reduces across DP dimension - TP/PP dimensions are handled
         by their respective communication patterns.
+
+        When a gradient reducer is configured (the non-pipeline path), this
+        delegates to it: for 'overlapped' most of the all-reduce already ran
+        asynchronously during backward and this just waits + scatters; for
+        'naive'/'bucketed' it performs the reduction here. Otherwise the legacy
+        per-parameter all-reduce below runs unchanged.
         """
         if self.dp_size <= 1:
             return
 
+        if self.grad_reducer is not None:
+            self.grad_reducer.reduce_gradients()
+            return
+
+        # Legacy fallback (used under pipeline parallelism): one collective per parameter.
         dp_group = ParallelState.get_data_parallel_group()
 
         for param in self.model.parameters():
